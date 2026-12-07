@@ -116,6 +116,7 @@ D('ex_d_chee','Cheesecake ai frutti di bosco','dessert',7.5,[[fsp,120],[pan,40],
 D('ex_d_caff','Caffè espresso','bevande',1.3,[[caf,7],[zuc,5]]);
 D('ex_d_birr','Birra alla spina media (0,4 l)','bevande',5,[[bir,400]]);
 D('ex_d_spri','Spritz Aperol','bevande',7,[[apr,60],[pro,90],[sod,30],[gh,100],[arn,20]]);
+
 if(EXZ.every(k=>!+S.p[k])){exCosts()}
 S.exOn=1;S.exSeen=1;S.exV4=1}
 // Un anno di fatturato, vendite per piatto e spese per fornitore (dati inventati ma coerenti). Si cancellano con "Cancella i dati di esempio".
@@ -254,24 +255,47 @@ const list=S.dishes.filter(d=>catOf(d)===pcat&&(!q||d.name.toLowerCase().include
 return`${chips}<div class="row"><input id="s" placeholder="Cerca in ${esc((PC.find(x=>x[0]===pcat)||[0,''])[1])}…" value="${esc(q)}" oninput="q=this.value.toLowerCase();R();document.getElementById('s').focus()"><button class="b" onclick="addDish()">+ Nuova pietanza</button><button class="b" onclick="pasteMenu()">📋 Incolla menu</button></div>${list||('<div class="mu">Nessun piatto in questa categoria: premi «+ Nuova pietanza».</div>'+(!S.exOn&&!S.dishes.length?'<div class="row" style="margin-top:8px"><button class="b" onclick="loadExamples();R()">📘 Carica pietanze di esempio</button></div>':''))}${pcat==='secondi'?pSubs():''}`}
 const dish=id=>S.dishes.find(d=>d.id===id);
 // ===== Incolla menu: crea piatti e ingredienti (solo nomi) da testo copiato =====
-function parseMenu(t){const out=[];let last=null;const cl=s=>s.replace(/^[\s•\-–—*·▪●○\d.)]+(?=[A-Za-zÀ-ÿ"'])/,'').trim();
+const MENUHEAD=/^(?:(?:le|i|gli|il|la|nostre|nostri|dalla|del)\s+)?(?:antipast\w*|primi(?:\s+piatti)?|secondi(?:\s+piatti)?|contorn\w*|pizz\w*|panin\w*|piadin\w*|hamburger\w*|burger\w*|fritt\w*|dolci|dessert|bevand\w*|birr\w*|vini|cocktail|drink|bibite|sughi|preparazion\w*)(?:\s+(?:e|di)\s+\w+)?$/i;
+function menuCat(h){h=String(h||'').toLowerCase();return/antipast/.test(h)?'antipasti':/prepar|sugh/.test(h)?'sughi':/primi/.test(h)?'primi':/secondi/.test(h)?'secondi':/contorn/.test(h)?'contorni':/pizz/.test(h)?'pizze':/panin|piadin|hamburger|burger/.test(h)?'panini':/fritt/.test(h)?'fritti':/dolc|dessert/.test(h)?'dessert':/bevand|birr|vini|cocktail|drink|bibite/.test(h)?'bevande':null}
+function isHead(l){const x=String(l).replace(/[^A-Za-zÀ-ÿ ]/g,' ').replace(/\s+/g,' ').trim();if(/\d|[,:;(]/.test(l)||!MENUHEAD.test(x))return null;return menuCat(x)}
+function menuFromOcr(t){const out=[];let li=false;
+String(t||'').split(/\r?\n/).forEach(raw=>{let l=raw.replace(/[|_~]+/g,' ').replace(/[.·•]{2,}|\s\.+\s/g,' ').replace(/\s{2,}/g,' ').trim();
+l=l.replace(/(\d[.,]\d{2})\s*[eEC€](?![A-Za-zÀ-ÿ0-9])/g,'$1 €').replace(/(\d)[Oo](?=[.,]|\s|$)/g,'$10');
+if(l.replace(/[^A-Za-zÀ-ÿ0-9]/g,'').length<3)return;
+const k=isHead(l);if(k){out.push('# '+PC.find(z=>z[0]===k)[1]);li=false;return}
+if(!/€|euro|[,:;(]|\d[.,]\d/i.test(l)){const m=l.match(/^(.*[A-Za-zÀ-ÿ]{3}.*?)\s+(\d{1,2})$/);if(m)l=m[1]+' '+m[2]+',00 €'}
+if(out.length&&li&&(/^[a-zà-ÿ]/.test(l)||/,\s*$/.test(out[out.length-1]))&&!/^#/.test(out[out.length-1])){out[out.length-1]+=' '+l}else out.push(l);
+li=/^[a-zà-ÿ]/.test(l)||(/,/.test(l)&&!/\d/.test(l))});
+return out.join('\n')}
+async function ocrMenu(f,prog){prog('preparo la foto…');const c=await imgCanvas(f,2400,1600);prepGray(c);
+if(!window.Tesseract){prog('scarico il lettore di testo (solo la prima volta)…');try{await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js')}catch(e){await loadScript('https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js')}}
+const w=await Tesseract.createWorker('ita',1,{logger:m=>{const st=m.status||'';if(st==='recognizing text')prog('leggo… '+Math.round((m.progress||0)*100)+'%');else if(/load|init/.test(st))prog('preparo la lettura…')}});
+try{await w.setParameters({tessedit_pageseg_mode:'3',preserve_interword_spaces:'1'});return(await w.recognize(c)).data.text||''}finally{try{await w.terminate()}catch(e){}}}
+function parseMenu(t){const out=[];let last=null,cur=null;const cl=s=>s.replace(/^[\s•\-–—*·▪●○\d.)]+(?=[A-Za-zÀ-ÿ"'])/,'').trim();
 const price=s=>{let p=null;s=s.replace(/(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:€|euro?\b)|€\s*(\d{1,3}(?:[.,]\d{1,2})?)|\s(\d{1,3}[.,]\d{2})\s*$/gi,(m,a,b,c)=>{p=+String(a||b||c).replace(',','.');return' '});s=s.replace(/\(\s*[\d\s,.]+\)/g,' ');if(p==null&&/[:(,]/.test(s)){const q=s.match(/\s(\d{1,3})\s*$/);if(q){p=+q[1];s=s.slice(0,q.index)}}return[s.replace(/\s{2,}/g,' ').trim(),p]};
 const ings=s=>s.replace(/\(\s*[\d\s,.]+\)/g,' ').split(/[,;]|\s+\+\s+/).map(x=>cl(x).replace(/[.\s]+$/,'').trim()).filter(x=>x&&x.length<60);
 String(t||'').split(/\r?\n/).forEach(raw=>{let l=raw.trim();if(!l)return;
+const hm=l.match(/^#+\s*(.+)$/);if(hm){const k=menuCat(hm[1]);if(k)cur=k;return}{const k=isHead(l);if(k){cur=k;return}}
 let [s,p]=price(l);s=s.replace(/\s+[-–—.·]+\s*$/,'').trim();if(!s)return;
 const sep=/[,;]|\s\+\s/;let m=s.match(/^(.{2,60}?)\s*:\s*(.+)$/);if(!m){m=s.match(/^(.{2,60}?)\s+[-–—]\s+(.+)$/)||s.match(/^(.{2,60}?)\s*\((.+)\)\s*$/);if(m&&!sep.test(m[2]))m=null}
-if(m){last={name:cl(m[1]),sale:p,ings:ings(m[2])};out.push(last);return}
+if(m){last={name:cl(m[1]),sale:p,ings:ings(m[2]),cat:cur};out.push(last);return}
 if(/[,;]/.test(s)&&last&&!last.ings.length){last.ings=ings(s);if(p&&!last.sale)last.sale=p;return}
-last={name:cl(s),sale:p,ings:[]};out.push(last)});
+last={name:cl(s),sale:p,ings:[],cat:cur};out.push(last)});
 return out.filter(d=>d.name)}
-function pasteMenu(){const o=dlg('<b>📋 Incolla menu</b><p class="mu">Incolla da un altro sito (o da un file) l\'elenco dei piatti con gli ingredienti. Vengono creati i <b>piatti</b> e gli <b>ingredienti</b> (solo i nomi: prezzi e quantità li inserisci dopo). Formati riconosciuti:<br>• <i>Margherita: pomodoro, mozzarella, basilico</i><br>• <i>Margherita - pomodoro, mozzarella</i> · <i>Margherita (pomodoro, mozzarella)</i><br>• il nome del piatto su una riga e gli ingredienti, separati da virgole, sulla riga sotto.<br>Un prezzo scritto accanto al piatto (es. 8,50 €) diventa il prezzo di vendita.</p><label>Categoria <select id="pmc">'+PC.map(([k,t])=>'<option value="'+k+'" '+(k===pcat?'selected':'')+'>'+t+'</option>').join('')+'</select></label><textarea id="pmt" rows="9" style="width:100%;box-sizing:border-box;margin:8px 0" placeholder="Margherita: pomodoro, mozzarella, basilico\nDiavola: pomodoro, mozzarella, salame piccante"></textarea><div class="mu" id="pmi"></div><div class="row"><button class="b" id="pmo">Crea piatti</button><button class="b" id="pmx">Annulla</button></div>');
-const T=o.querySelector('#pmt'),I=o.querySelector('#pmi'),ex=n=>S.dishes.some(d=>d.name.trim().toLowerCase()===n.trim().toLowerCase()&&catOf(d)===o.querySelector('#pmc').value);
-const info=()=>{const L=parseMenu(T.value),nn=new Set();L.forEach(d=>d.ings.forEach(x=>{if(!S.ing.some(i=>i.name.trim().toLowerCase()===x.toLowerCase()))nn.add(x.toLowerCase())}));const dup=L.filter(d=>ex(d.name)).length;I.textContent=L.length?L.length+' piatti riconosciuti · '+nn.size+' ingredienti nuovi'+(dup?' · '+dup+' già presenti (saltati)':''):''};
+function pasteMenu(){const o=dlg('<b>📋 Incolla menu</b><p class="mu">Incolla da un altro sito (o da un file) l\'elenco dei piatti con gli ingredienti. Vengono creati i <b>piatti</b> e gli <b>ingredienti</b> (solo i nomi: prezzi e quantità li inserisci dopo). Formati riconosciuti:<br>• <i>Margherita: pomodoro, mozzarella, basilico</i><br>• <i>Margherita - pomodoro, mozzarella</i> · <i>Margherita (pomodoro, mozzarella)</i><br>• il nome del piatto su una riga e gli ingredienti, separati da virgole, sulla riga sotto.<br>Un prezzo scritto accanto al piatto (es. 8,50 €) diventa il prezzo di vendita.<br>Titoli di sezione (Pizze, Antipasti, Dolci, Birre…) cambiano categoria da soli.<br><b>📷 Hai delle foto del menu?</b> Scegline una o più (o incollale con Ctrl/⌘+V): il testo viene letto <u>sul tuo dispositivo</u>, senza intelligenza artificiale e senza inviare le foto. Controlla il testo letto e correggilo prima di creare i piatti. I prezzi degli ingredienti arriveranno dal caricamento delle fatture.</p><div class="row" style="margin:6px 0"><button class="b" id="pmf">📷 Foto del menu</button><input type="file" id="pmfi" accept="image/*" multiple style="display:none"></div><label>Categoria (se il menu non ha titoli) <select id="pmc">'+PC.map(([k,t])=>'<option value="'+k+'" '+(k===pcat?'selected':'')+'>'+t+'</option>').join('')+'</select></label><textarea id="pmt" rows="9" style="width:100%;box-sizing:border-box;margin:8px 0" placeholder="Margherita: pomodoro, mozzarella, basilico\nDiavola: pomodoro, mozzarella, salame piccante"></textarea><div class="mu" id="pmi"></div><div class="row"><button class="b" id="pmo">Crea piatti</button><button class="b" id="pmx">Annulla</button></div>');
+const T=o.querySelector('#pmt'),I=o.querySelector('#pmi'),ex=(n,c)=>S.dishes.some(d=>d.name.trim().toLowerCase()===n.trim().toLowerCase()&&catOf(d)===(c||o.querySelector('#pmc').value));
+const info=()=>{const L=parseMenu(T.value),nn=new Set();L.forEach(d=>d.ings.forEach(x=>{if(!S.ing.some(i=>i.name.trim().toLowerCase()===x.toLowerCase()))nn.add(x.toLowerCase())}));const dup=L.filter(d=>ex(d.name,d.cat)).length;I.textContent=L.length?L.length+' piatti riconosciuti · '+nn.size+' ingredienti nuovi'+(dup?' · '+dup+' già presenti (saltati)':''):''};
+const errs=[];let busy=0;const addT=t=>{T.value=(T.value.trim()?T.value.replace(/\s+$/,'')+'\n':'')+t;info()};
+const runF=async fl=>{fl=fl.filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|webp|bmp|gif)$/i.test(f.name||''));if(!fl.length||busy)return;busy=1;errs.length=0;let n=0;
+for(const f of fl){n++;const pre='Foto '+n+' di '+fl.length+': ';try{const t=await ocrMenu(f,m=>{I.textContent=pre+m});const nt=menuFromOcr(t);if(nt)addT(nt);else errs.push('foto '+n+': nessun testo letto, prova con una foto piu nitida e dritta')}catch(e){errs.push('foto '+n+' non letta ('+((e&&e.message)||e)+')')}}
+busy=0;info();I.textContent=(I.textContent?I.textContent+' · ':'')+(T.value.trim()?'controlla e correggi il testo qui sopra, poi premi Crea piatti. ':'')+errs.join('; ')};
+o.querySelector('#pmf').onclick=()=>o.querySelector('#pmfi').click();o.querySelector('#pmfi').onchange=e=>{runF(Array.from(e.target.files));e.target.value=''};
+const onP=e=>{if(!document.body.contains(o)){document.removeEventListener('paste',onP);return}const fs=Array.from((e.clipboardData&&e.clipboardData.files)||[]).filter(f=>/^image\//.test(f.type));if(fs.length){e.preventDefault();runF(fs)}};document.addEventListener('paste',onP);
 T.oninput=info;o.querySelector('#pmc').onchange=info;o.querySelector('#pmx').onclick=()=>o.remove();
 o.querySelector('#pmo').onclick=()=>{const L=parseMenu(T.value);if(!L.length)return note('Incolla prima il testo del menu.');const cat=o.querySelector('#pmc').value;let nd=0,ni=0,sk=0,k=0;
-L.forEach(d=>{if(ex(d.name)){sk++;return}const x={id:'d'+Date.now()+'_'+(k++),name:cap(d.name),sale:d.sale||0,lines:[],cat};if(!['pizze','panini'].includes(cat))x.imp='none';
+L.forEach(d=>{const dc=d.cat||cat;if(ex(d.name,dc)){sk++;return}const x={id:'d'+Date.now()+'_'+(k++),name:cap(d.name),sale:d.sale||0,lines:[],cat:dc};if(!['pizze','panini'].includes(dc))x.imp='none';
 d.ings.forEach(nm=>{let i=S.ing.find(z=>z.name.trim().toLowerCase()===nm.toLowerCase());if(!i){i={id:'i'+Date.now()+'_'+(k++),name:cap(nm),price:null,unit:'kg',iva:10};S.ing.push(i);ni++}if(!x.lines.some(l=>l.ing===i.id))x.lines.push({ing:i.id,qty:0})});S.dishes.push(x);nd++});
-o.remove();pcat=cat;open_=null;q='';R();note(nd+' piatti creati, '+ni+' ingredienti nuovi'+(sk?' ('+sk+' già presenti, saltati)':'')+'. Ora inserisci prezzi e quantità: gli ingredienti nuovi hanno prezzo vuoto.')}}
+o.remove();pcat=(L.find(d=>d.cat)||{}).cat||cat;open_=null;q='';R();note(nd+' piatti creati, '+ni+' ingredienti nuovi'+(sk?' ('+sk+' già presenti, saltati)':'')+'. Ora inserisci prezzi e quantità: gli ingredienti nuovi hanno prezzo vuoto.')}}
 function addDish(){askText('Nome piatto',n=>{const d={id:'d'+Date.now(),name:cap(n),sale:0,lines:[],cat:pcat||'antipasti'};if(!['pizze','panini'].includes(d.cat))d.imp='none';S.dishes.unshift(d);open_=d.id;q='';R()})}
 // ===== Categorie, sottocategorie e tracciabilità =====
 const PC=[['antipasti','Antipasti'],['primi','Primi piatti'],['sughi','Preparazioni'],['secondi','Secondi piatti'],['contorni','Contorni'],['pizze','Pizze'],['panini','Panini'],['fritti','Fritti'],['altri','Altri piatti'],['dessert','Dessert'],['bevande','Bevande e bar']];
